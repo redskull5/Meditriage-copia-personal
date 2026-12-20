@@ -1,4 +1,4 @@
-"""Módulo Tablero: la sala de espera priorizada para el médico jefe de turno.
+"""Módulo Auditoría: registro inmutable de cada decisión durante 5 años.
 
-PENDIENTE: HU04.
+PENDIENTE: HU05.
 """

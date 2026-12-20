@@ -1,82 +1,104 @@
-# Clúster local de MediTriage
+# MediTriage — Triage clínico asistido por IA
 
-Cómo levantar en tu computador el mismo clúster de Kubernetes que usa el equipo (ADR 0005).
+Sistema que utiliza inteligencia artificial para ayudar a ordenar y priorizar pacientes según
+sus síntomas y signos vitales, en la sala de espera de centros de atención primaria.
 
-## Qué necesitas
+## Objetivo
 
-| Herramienta | Para qué | Instalación en Windows |
-|---|---|---|
-| Docker Desktop | Corre el clúster | https://www.docker.com/products/docker-desktop |
-| kind | Crea el clúster dentro de Docker | `winget install Kubernetes.kind` |
-| kubectl | Da órdenes al clúster | Viene con Docker Desktop |
-| Helm | Instala Traefik y metrics-server | `winget install Helm.Helm` |
-| Terraform 1.17 o superior | Crea el namespace y los Secrets | `winget install Hashicorp.Terraform` |
+Reducir el tiempo de priorización del triage de 25 minutos a menos de 3 minutos, entregando a
+la enfermera una sugerencia de categoría ESI (1 a 5) acompañada de su justificación.
 
-Después de instalar con `winget`, cierra y vuelve a abrir la terminal.
+## Equipo
 
-## Levantar el clúster
+| Integrante | Rol |
+|---|---|
+| Constanza Valdivia | Product Owner |
+| Fernando Ureta | Tech Lead · AI/Data Lead |
+| Matías Sepúlveda | DevSecOps Lead |
+| Matías Casa | QA Lead |
 
-Desde la raíz del repositorio, con Docker Desktop encendido:
+## Documentación
 
-```bash
-# 1. Crear el clúster
-kind create cluster --config cluster-local/kind.yaml
+**Acuerdos del equipo**
 
-# 2. Instalar Traefik, el controlador de Ingress
-helm repo add traefik https://traefik.github.io/charts
-helm install traefik traefik/traefik --namespace traefik --create-namespace \
-  --values cluster-local/traefik.yaml --wait
+* [CHARTER](CHARTER.md) — misión, roles, valores, política de uso de IA y Definition of Done
+* [CONTRIBUTING](CONTRIBUTING.md) — cómo se contribuye: ramas, commits y Pull Requests
 
-# 3. Instalar metrics-server, que necesita el HPA para medir la CPU
-helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
-helm install metrics-server metrics-server/metrics-server --namespace kube-system \
-  --values cluster-local/metrics-server.yaml --wait
+**Requisitos y producto**
 
-# 4. Crear el namespace y el Secret de ejemplo con Terraform
-terraform -chdir=terraform init
-terraform -chdir=terraform apply
-```
+* [Impact Map](docs/impact-map.md) — objetivo, actores, impactos, entregables y trazabilidad
+* [Backlog](docs/backlog.md) — historias de usuario, priorización MoSCoW y checklist INVEST
+* [Escenarios Gherkin](docs/scenarios/) — criterios de aceptación, un archivo por historia
 
-**Sobre el paso 4:** según el ADR 0005, el namespace y los Secrets los crea Terraform; los
-manifiestos de `k8s/` no los declaran. `apply` muestra lo que va a crear y pide confirmar
-escribiendo `yes`.
+**Arquitectura**
 
-El estado de Terraform se guarda en HCP Terraform, así que la primera vez necesitas:
+* [ADR 0001 — Elección de iniciativa](docs/adr/0001-eleccion-iniciativa.md)
+* [ADR 0002 — Elección del estilo arquitectónico](docs/adr/0002-estilo-arquitectonico.md)
+* [Diagramas C4](docs/c4/) — contexto (nivel 1) y contenedores (nivel 2)
+* [Atributos de calidad](docs/arch/atributos-calidad.md) — los 3 NFRs prioritarios
 
-1. Que Matías Sepúlveda te invite a la organización `meditriage-dev-byretro`.
-2. Correr `terraform login`, que abre el navegador para generar tu token.
+**Seguridad**
 
-Si todavía no tienes ese acceso, crea el namespace a mano para seguir trabajando:
-`kubectl create namespace meditriage`.
+* [Threat model STRIDE](docs/threat-model.md) — amenazas del flujo de triage y sus mitigaciones
 
-## Desplegar MediTriage
+## Cómo correr la aplicación
+
+Requiere Python 3.13.
 
 ```bash
-kubectl apply -k k8s/
-kubectl -n meditriage rollout status deployment/meditriage-api
+python -m venv .venv
+.venv/Scripts/activate            # en Windows; en Linux o macOS: source .venv/bin/activate
+pip install -r requirements-dev.txt
+
+python -m src.main                # la API queda en http://localhost:8080
+pytest --cov=src                  # pruebas con cobertura
+ruff check .                      # lint
 ```
 
-## Comprobar que funciona
+Con la aplicación corriendo, la documentación interactiva está en http://localhost:8080/docs.
+
+### Con Docker
 
 ```bash
-kubectl get all -n meditriage        # los pods deben estar en Running
-curl http://localhost:8088/health    # entra por Traefik, el Ingress
-kubectl top pods -n meditriage       # consumo de CPU y memoria (metrics-server)
+docker build -t meditriage .
+docker run -p 8080:8080 meditriage
 ```
 
-## Cómo llega una solicitud a la aplicación
+### En Kubernetes
 
-```
-Tu computador          kind (Docker)                       namespace meditriage
-localhost:8088  ──▶  puerto 30080 del nodo  ──▶  Traefik  ──▶  Service  ──▶  pods de la app
-                     (kind.yaml)                 (Ingress)     (reparte entre las réplicas)
-```
+El clúster local se levanta con kind; los pasos están en [cluster-local/](cluster-local/README.md).
 
-## Borrar el clúster
+![kubectl get all -n meditriage](docs/img/kubectl-get-all.png)
 
-```bash
-kind delete cluster --name meditriage
-```
+## Seguridad: hallazgos y excepciones
 
-Se borra todo, incluidos los pacientes de prueba: mientras la app no tenga base de datos, los
-guarda en memoria.
+### Cómo priorizamos los hallazgos
+
+Consideramos la severidad (CVSS), si el código vulnerable es accesible
+desde internet y si el hallazgo puede afectar datos de pacientes.
+
+### Plazos de corrección
+
+| Severidad | Plazo |
+| --- | --- |
+| Crítica | Menos de 7 días |
+| Alta | Menos de 30 días |
+| Media | Menos de 90 días |
+
+### Cómo pedimos una excepción
+
+El DevSecOps Lead propone la excepción y la Product Owner la aprueba.
+La decisión se registra en la descripción del PR y en un archivo VEX,
+con el motivo y la fecha de vencimiento.
+
+### Falsos positivos
+
+Si un hallazgo es un falso positivo, ajustamos la regla de detección.
+Cualquier uso de `nosec` debe tener una justificación.
+
+## Flujo de trabajo
+
+Las convenciones de ramas, commits y Pull Requests están en [CONTRIBUTING.md](CONTRIBUTING.md).
+
+La rama `main` requiere Pull Request y aprobación de otro integrante antes de integrar
+cambios.
